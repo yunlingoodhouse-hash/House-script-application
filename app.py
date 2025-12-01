@@ -9,8 +9,7 @@ st.set_page_config(
     layout="wide"
 )
 
-# --- 您的 API Key (請注意資訊安全) ---
-# 建議部署後在 Streamlit Secrets 設定，這裡為了方便您操作先填入
+# --- 您的 API Key ---
 API_KEY = "AIzaSyClQmQQqWrEEMUq-t7etH_IPd3vv22fyVw"
 
 # --- 品牌與標題 ---
@@ -125,8 +124,8 @@ if generate_btn:
                 根據用戶輸入，生成 3 個**截然不同**的腳本。
                 
                 **輸出格式**：
-                請直接輸出 JSON 格式，包含 scripts 陣列，每個 script 有 title, duration, modelUsed, targetAudience, segments (包含 time, visual, audio, psychology)。
-                不要包含 Markdown 的 ```json 標記。
+                請直接輸出純 JSON 格式 (Array of Objects)，每個 script object 包含 title, duration, modelUsed, targetAudience, segments (包含 time, visual, audio, psychology)。
+                不要使用 Markdown 標記，直接回傳 JSON。
                 """
 
                 prompt = f"""
@@ -149,25 +148,51 @@ if generate_btn:
                 )
 
                 response = model_gen.generate_content(prompt)
-                data = json.loads(response.text)
-
-                # --- 顯示結果 ---
-                st.success("✅ 生成完成！")
                 
-                for i, script in enumerate(data.get("scripts", [])):
-                    with st.expander(f"策略 #{i+1}: {script.get('title')} ({script.get('duration')})", expanded=True):
-                        st.markdown(f"**🎯 目標受眾**: {script.get('targetAudience')} | **📐 結構**: {script.get('modelUsed')}")
-                        
-                        # 建立表格
-                        table_md = "| 時間 | 🎥 畫面 (Visual) | 🎙️ 台詞 (Audio) | 🧠 心理學 |\n|---|---|---|---|\n"
-                        script_text = f"【{script.get('title')}】\n\n"
-                        
-                        for seg in script.get("segments", []):
-                            table_md += f"| {seg['time']} | {seg['visual']} | {seg['audio']} | {seg['psychology']} |\n"
-                            script_text += f"[{seg['time']}] 畫面：{seg['visual']}\n台詞：{seg['audio']}\n(原理：{seg['psychology']})\n\n"
-                        
-                        st.markdown(table_md)
-                        st.text_area("複製純文字腳本", value=script_text, height=150, key=f"copy_{i}")
+                # --- 這裡進行了重要的修正 (JSON 容錯處理) ---
+                try:
+                    data = json.loads(response.text)
+                except:
+                    # 嘗試清理可能存在的 markdown
+                    cleaned_text = response.text.replace("```json", "").replace("```", "")
+                    data = json.loads(cleaned_text)
+
+                # 判斷 AI 回傳的是 List 還是 Dict
+                final_scripts = []
+                if isinstance(data, list):
+                    final_scripts = data
+                elif isinstance(data, dict):
+                    # 有時候 AI 會包在 {"scripts": [...]} 裡面
+                    final_scripts = data.get("scripts", [])
+                    # 有時候會直接給單一物件，包成 List
+                    if not final_scripts and "title" in data:
+                        final_scripts = [data]
+                
+                if not final_scripts:
+                    st.error("AI 生成格式不如預期，請再試一次。")
+                else:
+                    # --- 顯示結果 ---
+                    st.success("✅ 生成完成！")
+                    
+                    for i, script in enumerate(final_scripts):
+                        # 再次確認 script 是字典
+                        if isinstance(script, dict):
+                            title = script.get('title', f'腳本 {i+1}')
+                            duration = script.get('duration', '30s')
+                            
+                            with st.expander(f"策略 #{i+1}: {title} ({duration})", expanded=True):
+                                st.markdown(f"**🎯 目標受眾**: {script.get('targetAudience', 'N/A')} | **📐 結構**: {script.get('modelUsed', 'N/A')}")
+                                
+                                # 建立表格
+                                table_md = "| 時間 | 🎥 畫面 (Visual) | 🎙️ 台詞 (Audio) | 🧠 心理學 |\n|---|---|---|---|\n"
+                                script_text = f"【{title}】\n\n"
+                                
+                                for seg in script.get("segments", []):
+                                    table_md += f"| {seg.get('time','')} | {seg.get('visual','')} | {seg.get('audio','')} | {seg.get('psychology','')} |\n"
+                                    script_text += f"[{seg.get('time','')}] 畫面：{seg.get('visual','')}\n台詞：{seg.get('audio','')}\n(原理：{seg.get('psychology','')})\n\n"
+                                
+                                st.markdown(table_md)
+                                st.text_area("複製純文字腳本", value=script_text, height=150, key=f"copy_{i}")
 
         except Exception as e:
             st.error(f"發生錯誤：{str(e)}")
